@@ -27,6 +27,15 @@ py -3 -m venv .venv
 
 ### macOS and Linux
 
+On minimal Debian or Ubuntu desktops, install Qt's graphics and X11 libraries if they are missing. [Qt for Linux requirements](https://doc.qt.io/qt-6/linux-requirements.html)
+
+```sh
+sudo apt-get update
+sudo apt-get install libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0
+```
+
+Create the virtual environment and install Tahsin.
+
 ```sh
 python3 -m venv .venv
 .venv/bin/python -m pip install .
