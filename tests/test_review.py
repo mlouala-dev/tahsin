@@ -24,6 +24,55 @@ def test_unicode_latin_letters_can_be_checked():
     assert [sentence.eligible for sentence in document.sentences] == [True, True, False, False]
 
 
+def test_any_writing_system_can_be_checked_while_arabic_stays_protected():
+    document = ReviewDocument("Привет. Γεια. שלום. 你好。हैलो। مرحبا؟ 123. 😀!", language="Ελληνικά")
+    assert [sentence.eligible for sentence in document.sentences] == [
+        True, True, True, True, True, False, False, False
+    ]
+
+
+def test_unspaced_sentence_boundaries_preserve_offsets_and_context():
+    text = "  「本当？」はい。你好！再见。\r\nनमस्ते।फिर मिलेंगे।"
+    document = ReviewDocument(text, language="Japanese")
+    assert [sentence.text for sentence in document.sentences] == [
+        "「本当？」", "はい。", "你好！", "再见。", "नमस्ते।", "फिर मिलेंगे।"
+    ]
+    assert all(text[s.start : s.end] == s.text for s in document.sentences)
+    assert document.prepare(1).previous == "「本当？」"
+    assert document.prepare(4).previous is None
+
+
+def test_titles_and_abbreviations_follow_the_proofreading_language():
+    english = ReviewDocument("Mr. Lee met Dr. Bell. Mrs. Lee left.", language="English")
+    assert [s.text for s in english.sentences] == ["Mr. Lee met Dr. Bell.", "Mrs. Lee left."]
+    french = ReviewDocument("M. Dupont arrive. Mme. Durand part.")
+    assert [s.text for s in french.sentences] == ["M. Dupont arrive.", "Mme. Durand part."]
+
+
+def test_arabic_protection_is_independent_of_language_and_applies_to_context():
+    document = ReviewDocument("مرحبا. Привет بك.", language="Arabic")
+    assert not document.sentences[0].eligible
+    assert document.sentences[1].eligible
+    prepared = document.prepare(1)
+    assert prepared.previous == "[[TAHSIN_ARABIC_PREVIOUS_1]]."
+    assert prepared.text == "Привет [[TAHSIN_ARABIC_1]]."
+    with pytest.raises(ReviewError):
+        document.set_suggestions(1, prepared, "Привет مرحبا [[TAHSIN_ARABIC_1]].")
+
+
+def test_unprotected_arabic_can_be_reviewed_and_edited_but_markers_are_rejected():
+    document = ReviewDocument("كيف حالك؟ انا بخير. ١٢٣.", language="العربية", protect_arabic=False)
+    assert [s.eligible for s in document.sentences] == [True, True, False]
+    prepared = document.prepare(1)
+    assert prepared.previous == "كيف حالك؟"
+    assert prepared.text == "انا بخير."
+    with pytest.raises(ReviewError):
+        document.set_suggestions(1, prepared, "أنا [[TAHSIN_ARABIC_1]].")
+    document.set_suggestions(1, prepared, "أنا بخير.")
+    document.accept(1)
+    assert document.text == "كيف حالك؟ أنا بخير. ١٢٣."
+
+
 def test_mixed_text_preserves_arabic_marks_joiners_and_spacing():
     arabic = "مَرْحَبًا\u200d\u00a0بِكُمْ\ufd3e۱۲۳\ufd3f"
     source = f"je parlé {arabic} et je finit.  Puis."

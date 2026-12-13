@@ -7,9 +7,15 @@ import unicodedata
 from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
 
+from .languages import DEFAULT_PROOFREADING_LANGUAGE, is_french
 
-_SENTENCE_END = re.compile(r"[.!?…؟]+(?:[^\S\r\n]*[\"'»”’)\]])*(?=\s|$)")
-_ABBREVIATION = re.compile(r"(?<!\w)(?:p|pp|ex|cf|m|mme|mlle|dr|pr)\.$", re.IGNORECASE)
+_CLOSERS = r"[\"'»”’)\]」』）】》]"
+_SENTENCE_END = re.compile(
+    rf"[.!?…؟]+(?:[^\S\r\n]*{_CLOSERS})*(?=\s|$)"
+    rf"|[。！？｡।॥۔؟]+{_CLOSERS}*"
+)
+_FRENCH_ABBREVIATION = re.compile(r"(?<!\w)(?:p|pp|ex|cf|m|mme|mlle|dr|pr)\.$", re.IGNORECASE)
+_ABBREVIATION = re.compile(r"(?<!\w)(?:p|pp|cf|mr|mrs|ms|dr|prof|vs|e\.g|i\.e)\.$", re.IGNORECASE)
 _LINE_ENDINGS = "\r\n\v\f\x1c\x1d\x1e\x85\u2028\u2029"
 _MARKER_PREFIX = "[[TAHSIN_ARABIC_"
 _JOINERS = "\u200c\u200d"
@@ -50,6 +56,7 @@ class ReviewSentence:
     start: int
     text: str
     patches: tuple[Patch, ...] = ()
+    protect_arabic: bool = field(default=True, kw_only=True, repr=False)
 
     @property
     def end(self) -> int:
@@ -58,7 +65,7 @@ class ReviewSentence:
     @property
     def eligible(self) -> bool:
         return any(
-            char.isalpha() and unicodedata.name(char, "").startswith("LATIN ")
+            char.isalpha() and not (self.protect_arabic and _is_arabic(char))
             for char in self.text
         )
 
@@ -81,27 +88,30 @@ class PreparedSentence:
     _spans: tuple[_ProtectedSpan, ...] = field(repr=False)
 
 
-def _sentence_ranges(line: str):
+def _sentence_ranges(line: str, abbreviation: re.Pattern[str]):
     start = 0
     for ending in _SENTENCE_END.finditer(line):
         end = ending.end()
-        if _ABBREVIATION.search(line, start, end):
+        if abbreviation.search(line, start, end):
             continue
         yield start, end
         start = end
     yield start, len(line)
 
 
-def _sentences(text: str) -> list[ReviewSentence]:
+def _sentences(text: str, *, protect_arabic: bool, language: str) -> list[ReviewSentence]:
     sentences = []
     offset = 0
+    abbreviation = _FRENCH_ABBREVIATION if is_french(language) else _ABBREVIATION
     for number, line in enumerate(text.splitlines(keepends=True), start=1):
-        for start, end in _sentence_ranges(line.rstrip(_LINE_ENDINGS)):
+        for start, end in _sentence_ranges(line.rstrip(_LINE_ENDINGS), abbreviation):
             part = line[start:end]
             sentence = part.strip()
             if sentence:
                 start += len(part) - len(part.lstrip())
-                sentences.append(ReviewSentence(len(sentences), number, offset + start, sentence))
+                sentences.append(ReviewSentence(
+                    len(sentences), number, offset + start, sentence, protect_arabic=protect_arabic
+                ))
         offset += len(line)
     return sentences
 
@@ -190,10 +200,12 @@ def _response_gaps(prepared: PreparedSentence, result: str):
     yield original_start, len(prepared._source), result[result_start:]
 
 
-def _correction_patches(prepared: PreparedSentence, result: str) -> tuple[Patch, ...]:
+def _correction_patches(
+    prepared: PreparedSentence, result: str, *, protect_arabic: bool
+) -> tuple[Patch, ...]:
     patches = []
     for start, end, corrected in _response_gaps(prepared, result.strip()):
-        if prepared._prefix in corrected or any(map(_is_arabic, corrected)):
+        if prepared._prefix in corrected or (protect_arabic and any(map(_is_arabic, corrected))):
             raise ReviewError("The provider added unexpected Arabic text or markers. Try again.")
         patches.extend(_gap_patches(start, prepared._source[start:end], corrected))
     return tuple(patches)
@@ -202,9 +214,11 @@ def _correction_patches(prepared: PreparedSentence, result: str) -> tuple[Patch,
 class ReviewDocument:
     """Track accepted edits while keeping other suggestions aligned with the text."""
 
-    def __init__(self, text: str):
+    def __init__(
+        self, text: str, *, protect_arabic: bool = True, language: str = DEFAULT_PROOFREADING_LANGUAGE
+    ):
         self.text = text
-        self.sentences = _sentences(text)
+        self.sentences = _sentences(text, protect_arabic=protect_arabic, language=language)
         self._identity = object()
 
     def prepare(self, index: int) -> PreparedSentence:
@@ -216,9 +230,12 @@ class ReviewDocument:
         prefix = _MARKER_PREFIX
         while prefix in sentence.text or prefix in (previous or ""):
             prefix += "_"
-        masked, spans = _mask(sentence.text, prefix)
-        masked_previous = None if previous is None else _mask(previous, f"{prefix}PREVIOUS_")[0]
-        return PreparedSentence(masked, masked_previous, sentence.text, index, self._identity, prefix, spans)
+        text, spans = sentence.text, ()
+        if sentence.protect_arabic:
+            text, spans = _mask(text, prefix)
+            if previous is not None:
+                previous = _mask(previous, f"{prefix}PREVIOUS_")[0]
+        return PreparedSentence(text, previous, sentence.text, index, self._identity, prefix, spans)
 
     def set_suggestions(
         self, index: int, prepared: PreparedSentence, result: str
@@ -232,7 +249,9 @@ class ReviewDocument:
         ):
             raise ReviewError("The sentence changed since it was sent for correction.")
 
-        sentence.patches = _correction_patches(prepared, result)
+        sentence.patches = _correction_patches(
+            prepared, result, protect_arabic=sentence.protect_arabic
+        )
         return sentence.patches
 
     def accept(self, index: int, patch: Patch | None = None) -> tuple[Patch, ...]:

@@ -1,16 +1,18 @@
 # Tahsin
 
-Tahsin is a standalone Python desktop app for reviewing French text. It proposes spelling, grammar, conjugation, punctuation and capitalization changes one sentence at a time. You decide which edits to apply, then copy or save the revised text.
+Tahsin is a standalone Python desktop app for proofreading in any language supported by your model. It proposes spelling, grammar, conjugation, punctuation and capitalization changes one sentence at a time. You decide which edits to apply, then copy or save the revised text.
 
 ![Tahsin editor and review panel showing French text, preserved Arabic and sample suggestions](docs/screenshots/review.png)
 
-*The review panel above uses demo text and sample provider responses.*
+*The screenshots use demo text and sample provider responses. [See the French interface reviewing English text](docs/screenshots/review-fr.png).*
 
 ## Install and launch
 
 You need Python 3.11 or newer and access to an Ollama or OpenAI-compatible chat server for proofreading. The editor itself also works as a plain-text editor. On Windows, the package selects the PyQt6 6.7 series for Qt runtime compatibility.
 
-Clone the repository and run the installation commands for your platform from its directory.
+You can download the wheel from [GitHub Releases](https://github.com/mlouala-dev/tahsin/releases/latest) and install it in an activated virtual environment with `python -m pip install --upgrade <path-to-wheel>`. Launch it with `python -m tahsin`.
+
+To install from source, clone the repository and run the installation commands for your platform from its directory.
 
 ```sh
 git clone https://github.com/mlouala-dev/tahsin.git
@@ -44,11 +46,19 @@ python3 -m venv .venv
 
 You can also launch the app with `tahsin` from an activated environment.
 
+## Choose your languages
+
+Open **Settings** (**Paramètres** in French). The two language settings are independent and saved on this computer.
+
+- **Interface language** defaults to **English**. Choose **Français** and press **OK** to switch immediately. Your text, undo history and current suggestions stay in place.
+- **Proofreading language** defaults to French. Type a language or regional variant, such as `English (UK)`, `Português do Brasil` or `日本語`. Tahsin asks the model to correct the text in that language without translating it. Changing this field clears previous suggestions. Select **Check text** to start a new review.
+- **Protect Arabic script** is on by default. To proofread Arabic or another language written in Arabic script, enter its name and uncheck this option. This allows the provider to receive and correct those passages.
+
 ## Connect a provider
 
 Open **Settings** in Tahsin to select a provider, configure its base URL and model, and choose whether to include the previous sentence as context.
 
-![Tahsin provider settings showing the OpenAI-compatible base URL, model and environment-variable name](docs/screenshots/providers.png)
+![Tahsin settings showing interface and proofreading languages, Arabic protection and provider options](docs/screenshots/providers.png)
 
 ### Native Ollama
 
@@ -95,18 +105,18 @@ For authenticated Ollama, replace `TAHSIN_OPENAI_API_KEY` with `TAHSIN_OLLAMA_AP
 1. Paste text into the editor or use **Open** to load a UTF-8 text file.
 2. Select **Check text** to start a sentence-by-sentence review. The progress bar shows how many sentences Tahsin has processed. Use **Cancel check** to stop the queue.
 3. Review the insertions, deletions and replacements in each card. Use **Accept** for one edit or **Accept sentence changes** for the whole sentence.
-4. Use **Retry** on a sentence to request another response, or toggle **Show unchanged sentences** to include sentences that need no edits or contain no Latin letters.
+4. Use **Retry** on a sentence to request another response, or toggle **Show unchanged sentences** to include unchanged and skipped sentences.
 5. Use **Copy text** to copy the document, or save it as a UTF-8 text file. Opening accepts UTF-8 files with or without a byte-order mark. Saved files use UTF-8 with LF line endings.
 
 Each acceptance is an undoable editor action. If you type, paste or undo during review, run **Check text** again to refresh the suggestions for the edited document.
 
-### Mixed French and Arabic text
+### Mixed text and Arabic protection
 
-Tahsin skips sentences that contain zero Latin letters. When a sentence mixes French and Arabic, Tahsin substitutes markers for the Arabic spans before submitting it. It checks for the same markers in the same order before presenting suggestions and applies edits around the original Arabic text. If a provider changes the markers, retry the sentence.
+Tahsin skips sentences with no letters to check. With **Protect Arabic script** enabled, it skips Arabic-only sentences and substitutes markers for Arabic passages in mixed text. It checks for the same markers in the same order before presenting suggestions and applies edits around the original Arabic text. If a provider changes the markers, retry the sentence.
 
 ### What the provider receives
 
-Selecting **Check text** or **Retry** sends the eligible sentence to the configured endpoint. Tahsin includes the preceding sentence from the same line when the context option is enabled. Arabic protection also applies to that context. With a remote provider, the text and optional context that Tahsin submits are processed by that service. With local Ollama, Tahsin sends requests to the loopback server by default.
+Selecting **Check text** or **Retry** sends the eligible sentence and proofreading language to the configured endpoint. Tahsin includes the preceding sentence from the same line when the context option is enabled. The Arabic protection setting applies to both the sentence and its context. With a remote provider, the text and optional context that Tahsin submits are processed by that service. With local Ollama, Tahsin sends requests to the loopback server by default.
 
 ## Troubleshooting
 

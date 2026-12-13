@@ -45,7 +45,7 @@ def api():
             thread.join()
 
 
-def run_request(client, config, *, cancel=False):
+def run_request(client, config, *, cancel=False, messages=None):
     loop = QEventLoop()
     events = []
     chunks = []
@@ -60,7 +60,8 @@ def run_request(client, config, *, cancel=False):
             request.cancel()
             QTimer.singleShot(50, loop.quit)
 
-    messages = correction_messages("C'est corriger.", "Avant.")
+    if messages is None:
+        messages = correction_messages("C'est corriger.", "Avant.")
     request = client.request(
         config, messages, chunk, lambda value: done("success", value), lambda value: done("error", value)
     )
@@ -125,6 +126,44 @@ def test_streams_and_reads_only_the_selected_provider_key(
         assert body["options"]["temperature"] == 0.2
     else:
         assert "options" not in body and "temperature" not in body
+
+
+@pytest.mark.parametrize(
+    "backend,mime,response",
+    [
+        ("ollama", "application/x-ndjson", '{"message":{"content":"雨です。"},"done":true}\n'),
+        ("openai", "text/event-stream",
+         'data: {"choices":[{"delta":{"content":"雨です。"},"finish_reason":"stop"}]}\n\n'),
+    ],
+)
+def test_custom_language_and_context_reach_both_providers(application, api, backend, mime, response):
+    root, calls, responses = api
+    responses.append((200, mime, response.encode()))
+    messages = correction_messages("雨でう。", "今朝です。", language=" 日本語（標準語） ")
+    events, _ = run_request(ChatClient(), ProviderConfig(backend, root, "model"), messages=messages)
+
+    assert events == [("success", "雨です。")]
+    system, user = calls[0][2]["messages"]
+    assert "Do not translate" in system["content"]
+    assert "[[TAHSIN_ARABIC_" in system["content"]
+    assert json.loads(user["content"]) == {
+        "language": "日本語（標準語）", "sentence": "雨でう。", "context": "今朝です。",
+    }
+
+
+def test_custom_language_is_data_and_context_is_optional():
+    language = 'العربية "الفصحى"'
+    system, user = correction_messages("مرحبا.", language=language, protect_arabic=False)
+    assert language not in system["content"]
+    assert "[[TAHSIN_ARABIC_" not in system["content"]
+    assert json.loads(user["content"]) == {"language": language, "sentence": "مرحبا."}
+
+
+def test_blank_language_keeps_the_french_default():
+    messages = correction_messages("Bonjour.", language="  ")
+    assert messages == correction_messages("Bonjour.")
+    assert "en français" in messages[0]["content"]
+    assert json.loads(messages[1]["content"]) == {"phrase": "Bonjour."}
 
 
 def test_authentication_error_is_sanitized_and_can_be_retried(application, api, monkeypatch):
